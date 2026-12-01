@@ -52,13 +52,13 @@ func renderResponse(resp http.Response) error {
 
 }
 
-func getHandler(ctx context.Context, client http.Client, url string, ch chan<- http.Response) error {
+func getWrapper(ctx context.Context, client http.Client, url string, ch chan<- http.Response) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", renderUrl(url), nil)
+
 	if err != nil {
 		return err
 	}
 	resp, err := client.Do(req)
-
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func getHandler(ctx context.Context, client http.Client, url string, ch chan<- h
 		if err != nil {
 			return err
 		}
-		return ctx.Err()
+		return nil
 
 	case ch <- *resp:
 		return nil
@@ -77,26 +77,26 @@ func getHandler(ctx context.Context, client http.Client, url string, ch chan<- h
 
 }
 
-func processUrls(ctx context.Context, client http.Client, urls []string, errCh chan int) error {
+func processUrls(ctx context.Context, client http.Client, urls []string) error {
 
 	ch := make(chan http.Response)
-	cnt := 0
+	errCh := make(chan int)
 
 	for _, url := range urls {
 		go func() {
-			if err := getHandler(ctx, client, url, ch); err != nil {
+			if err := getWrapper(ctx, client, url, ch); err != nil {
 				select {
-				case <-ctx.Done():
+				case errCh <- 1:
 					return
 
-				case errCh <- 1:
+				case <-ctx.Done():
 					return
 				}
 			}
 		}()
 	}
 
-	for range len(urls) {
+	for i := range len(urls) {
 		select {
 		case result := <-ch:
 			err := renderResponse(result)
@@ -112,9 +112,9 @@ func processUrls(ctx context.Context, client http.Client, urls []string, errCh c
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return ctx.Err()
 			}
-			cnt += 1
-			if cnt == len(urls) {
-				return errors.New("all error")
+			if i+1 == len(urls) {
+				fmt.Println("All requests returned error")
+				return errors.New("all requests executed with error")
 			}
 
 		}
@@ -128,15 +128,15 @@ func startClient(ctx context.Context, urls []string, timeout int) error {
 	defer cancel()
 
 	client := http.Client{}
-	errCh := make(chan int)
 
-	err := processUrls(ctxWithTimeout, client, urls, errCh)
-
-	if err != nil {
-		return err
+	if len(urls) == 0 {
+		fmt.Println("No urls to request")
+		return errors.New("empty url arguments")
 	}
 
-	return nil
+	err := processUrls(ctxWithTimeout, client, urls)
+
+	return err
 
 }
 
